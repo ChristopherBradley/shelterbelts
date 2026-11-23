@@ -5,6 +5,7 @@ import numpy as np
 import xarray as xr
 import rioxarray as rxr
 import scipy
+import matplotlib.pyplot as plt
 
 from shelterbelts.apis.barra_daily import wind_dataframe, dominant_wind_direction
 from shelterbelts.apis.worldcover import tif_categorical, visualise_categories
@@ -97,6 +98,24 @@ _direction_colours = {
     'W':  (200,   0, 200),  # Magenta
     'NW': ( 90,   0, 220),  # Purple
 }
+
+
+def _viridis_cmap(max_value, zero_colour=(240, 240, 240)):
+    """Colour table for the shelter_distances and shelter_densities tifs.
+
+    The viridis ramp runs from 1 to max_value, and larger values keep the top colour.
+    A tif colour table can't hold transparency, so the tifs also set nodata=0 to make 0 (unsheltered or tree)
+    transparent. The pale grey for 0, the same background as cmap_binary, only shows if nodata is ignored.
+    """
+    cmap = {0: zero_colour}
+    for value in range(1, 255):  # 255 is the nodata value
+        rgb = plt.cm.viridis(min(value, max_value) / max_value)[:3]
+        cmap[value] = tuple(int(round(c * 255)) for c in rgb)
+    return cmap
+
+
+distances_cmap = _viridis_cmap(20)    # Pixels, so 0-200 m at 10 m resolution. Matches the Shelter Distances panel in JOSS_Paper/pipeline.png
+densities_cmap = _viridis_cmap(100)   # Percent tree cover
 
 
 def compute_distance_to_tree_TH(shelter_heights, wind_dir='E', max_distance=20):
@@ -462,6 +481,7 @@ def shelter_categories(linear_data, wind_data=None, height_tif=None, fixed_heigh
         source_digit = sources.fillna(0).astype(int) % 10  # 2-9 for the sheltering tree category
         da_distance_or_percent = distances
         filename_distance_or_density = os.path.join(outdir, f"{stub}_shelter_distances.tif")
+        cmap_distance_or_density = distances_cmap
 
     else:
         # Density method based on percent tree cover nearby, rather than distance from trees.
@@ -469,6 +489,7 @@ def shelter_categories(linear_data, wind_data=None, height_tif=None, fixed_heigh
         sheltered = da_percent_trees >= density_threshold
         da_distance_or_percent = da_percent_trees
         filename_distance_or_density = os.path.join(outdir, f"{stub}_shelter_densities.tif")
+        cmap_distance_or_density = densities_cmap
 
     da_shelter_categories = _label_farmland(da, grassland, cropland, sheltered, source_digit)
     da_distance_or_percent = da_distance_or_percent.rio.write_crs(da.rio.crs)  # Some methods lose the crs due to xr.where()
@@ -483,8 +504,8 @@ def shelter_categories(linear_data, wind_data=None, height_tif=None, fixed_heigh
     if savetif:
         filename = os.path.join(outdir, f"{stub}_shelter_categories.tif")
         tif_categorical(ds['shelter_categories'], filename, shelter_categories_cmap)
-        da_distance_or_percent.fillna(0).astype('uint8').rio.to_raster(filename_distance_or_density)
-        print(f"Saved: {filename_distance_or_density}")
+        da_distance_or_density = da_distance_or_percent.fillna(0).astype('uint8').rio.write_nodata(0)  # QGIS then draws 0 (unsheltered or tree) as transparent
+        tif_categorical(da_distance_or_density, filename_distance_or_density, cmap_distance_or_density)
 
     if plot:
         filename_png = os.path.join(outdir, f"{stub}_shelter_categories.png")
