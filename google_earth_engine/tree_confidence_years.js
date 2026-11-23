@@ -1,6 +1,8 @@
-// Tree confidence year series (2017-2025) over the ag extent, for visual QA before a national run.
-// Each year is an ImageCollection of 148 region tifs (0-100 = % tree confidence, 255 = nodata),
-// uploaded by pbs_scripts/upload_predictions_years.pbs.
+// Tree confidence year series (2017-2025), for visual QA of the Sentinel-2 classifier.
+// Each year is an ImageCollection of 148 region tifs over the agricultural extent (0-100 = % tree
+// confidence, 255 = nodata), uploaded by pbs_scripts/upload_predictions_years.pbs. 2021 adds a
+// second collection of 230 regions covering the rest of the continent (pbs_scripts/nonag_orch.py
+// -> nonag_merge_cog.py -> nonag_upload_gee.pbs), so that year alone is continental.
 // All 9 years are added as map layers up front; the slider just changes which one is shown, so
 // flipping back to a year you've already viewed doesn't need to re-render tiles.
 
@@ -26,9 +28,17 @@ var vis = {min: 0, max: 100, palette: palette};
 
 var state = {year: 2025, minConfidence: 0, opacity: 1};
 
+// 2021 was also run over the rest of the continent (the tiles outside the agricultural extent), so it
+// is the mosaic of two collections. Every other year covers the agricultural extent only, which is why
+// 2021 looks so much greener when you step onto it — that is extra coverage, not extra trees.
+var CONTINENTAL_YEAR = 2021;
+
 var images = {};
 years.forEach(function(y) {
-  images[y] = ee.ImageCollection(assetRoot + 'Aus' + y + '_ag_predictions').mosaic();
+  var ag = ee.ImageCollection(assetRoot + 'Aus' + y + '_ag_predictions');
+  images[y] = (y === CONTINENTAL_YEAR)
+    ? ag.merge(ee.ImageCollection(assetRoot + 'Aus' + y + '_nonag_predictions')).mosaic()
+    : ag.mosaic();
 });
 
 function styled(y) {
@@ -46,7 +56,7 @@ years.forEach(function(y) {
 function showYear(y) {
   state.year = y;
   years.forEach(function(k) { layers[k].setShown(k === y); });
-  yearLabel.setValue('Showing ' + y);
+  yearLabel.setValue('Showing ' + y + (y === CONTINENTAL_YEAR ? ' (whole continent)' : ' (farmland only)'));
 }
 
 
@@ -56,7 +66,8 @@ function showYear(y) {
 var panel = ui.Panel({style: {position: 'top-left', padding: '8px', width: '260px'}});
 panel.add(ui.Label('Tree confidence', {fontWeight: 'bold', fontSize: '16px', margin: '0 0 6px 0'}));
 
-var yearLabel = ui.Label('Showing ' + state.year, {fontWeight: 'bold'});
+var yearLabel = ui.Label('Showing ' + state.year + (state.year === CONTINENTAL_YEAR ? ' (whole continent)' : ' (farmland only)'),
+                         {fontWeight: 'bold'});
 panel.add(yearLabel);
 
 var yearSlider = ui.Slider({

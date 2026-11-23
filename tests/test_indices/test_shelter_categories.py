@@ -172,7 +172,7 @@ def test_tree_height_method():
     expected_two_trees =            to_dataarray([N,N,N,1,3,4,N])
     expected_two_trees_separated =  to_dataarray([N,N,1,N,1,4,N])
 
-    xr.testing.assert_equal(compute_distance_to_tree_TH(heights_small_trees), expected_small_trees)
-    xr.testing.assert_equal(compute_distance_to_tree_TH(heights_single_tree), expected_single_tree)
-    xr.testing.assert_equal(compute_distance_to_tree_TH(heights_two_trees), expected_two_trees)
-    xr.testing.assert_equal(compute_distance_to_tree_TH(heights_two_trees_separated), expected_two_trees_separated)
+    xr.testing.assert_equal(compute_distance_to_tree_TH(heights_small_trees, wind_dir='W'), expected_small_trees)
+    xr.testing.assert_equal(compute_distance_to_tree_TH(heights_single_tree, wind_dir='W'), expected_single_tree)
+    xr.testing.assert_equal(compute_distance_to_tree_TH(heights_two_trees, wind_dir='W'), expected_two_trees)
+    xr.testing.assert_equal(compute_distance_to_tree_TH(heights_two_trees_separated, wind_dir='W'), expected_two_trees_separated)
