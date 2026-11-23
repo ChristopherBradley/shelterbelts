@@ -112,7 +112,7 @@ def compute_distance_to_tree_TH(shelter_heights, wind_dir='E', max_distance=20):
 
     for d in range(1, max_distance + 1):
         euclidean_distance = round(d * step_length)  # Euclidean distance in pixels, rounded to nearest integer
-        shifted = shelter_heights.shift(x=dx * d, y=dy * d, fill_value=0)
+        shifted = shelter_heights.shift(x=-dx * d, y=-dy * d, fill_value=0)  # Each pixel sees the tree d steps towards wind_dir (upwind)
         can_shelter = shifted >= euclidean_distance
         unassigned = ~is_tree & distances.isnull()
         distances = xr.where(unassigned & can_shelter, float(euclidean_distance), distances)
@@ -134,8 +134,8 @@ def compute_distance_and_source(shelter_heights, tree_source, wind_dir='E', max_
 
     for d in range(1, max_distance + 1):
         euclidean_distance = round(d * step_length)  # Euclidean distance in pixels, rounded to nearest integer
-        shifted = shelter_heights.shift(x=dx * d, y=dy * d, fill_value=0)
-        shifted_src = tree_source.shift(x=dx * d, y=dy * d, fill_value=0)
+        shifted = shelter_heights.shift(x=-dx * d, y=-dy * d, fill_value=0)  # Each pixel sees the tree d steps towards wind_dir (upwind)
+        shifted_src = tree_source.shift(x=-dx * d, y=-dy * d, fill_value=0)
         can_shelter = shifted >= euclidean_distance
         assign = ~is_tree & distances.isnull() & can_shelter
         distances = xr.where(assign, float(euclidean_distance), distances)
