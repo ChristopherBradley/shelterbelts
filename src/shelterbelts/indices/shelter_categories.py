@@ -101,20 +101,14 @@ _direction_colours = {
 
 
 def _viridis_cmap(max_value, zero_colour=(240, 240, 240)):
-    """Colour table for the shelter_distances and shelter_densities tifs.
-
-    The viridis ramp runs from 1 to max_value, and larger values keep the top colour.
-    A tif colour table can't hold transparency, so the tifs also set nodata=0 to make 0 (unsheltered or tree)
-    transparent. The pale grey for 0, the same background as cmap_binary, only shows if nodata is ignored.
-    """
+    """Colour table for the shelter_distances and shelter_densities tifs."""
     cmap = {0: zero_colour}
-    for value in range(1, 255):  # 255 is the nodata value
+    for value in range(1, 255):
         rgb = plt.cm.viridis(min(value, max_value) / max_value)[:3]
         cmap[value] = tuple(int(round(c * 255)) for c in rgb)
     return cmap
 
-
-distances_cmap = _viridis_cmap(20)    # Pixels, so 0-200 m at 10 m resolution. Matches the Shelter Distances panel in JOSS_Paper/pipeline.png
+distances_cmap = _viridis_cmap(20)    # In pixels, so 0-200 m at 10 m resolution
 densities_cmap = _viridis_cmap(100)   # Percent tree cover
 
 
