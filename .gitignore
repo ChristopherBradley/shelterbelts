@@ -56,6 +56,7 @@ snowflake/cache
 *cache*
 *.virtual_documents*
 .vscode
+jats
 
 # Might add the CLAUDE.md later so other developers don't need to /init
 CLAUDE.md
