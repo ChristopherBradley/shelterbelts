@@ -158,12 +158,9 @@ var paramCombos = [
   {key: 'default_percentmethod', label: 'density method'},
 ];
 var defaultComboKey = 'default_windmethod';
-var assetVersionTag = 'v3';
-// Opportunities alone is bumped to v4: a fix to opportunity_shelter() (it was dropping height_tif
-// on its internal shelter_categories() re-run, letting pre-existing trees' shelter leak into the
-// opportunities output) required recomputing just that layer for default_windmethod. shelter_categories
-// and shelter_distances are unaffected by the bug and stay on v3 to avoid a redundant re-upload.
-var opportunitiesVersionTag = 'v4';
+var assetVersionTag = 'v5';
+// v5 is the first upload after the canal fix
+var opportunitiesVersionTag = 'v5';
 
 var distanceMax = 20;
 var ylGn = ['ffffe5', 'f7fcb9', 'd9f0a3', 'addd8e', '78c679', '41ab5d', '238443', '006837', '004529'];
@@ -207,8 +204,7 @@ function comboAssetPrefix(combo) {
   return 'projects/ee-christopher-bradley/assets/Aus2025_ag_gch_' + combo.key + '_' + assetVersionTag + '_';
 }
 
-// Planting opportunities — default combo only. Uses opportunitiesVersionTag (not comboAssetPrefix's
-// assetVersionTag) since this layer alone was bumped to v4 — see opportunitiesVersionTag above.
+// Planting opportunities — default combo only, with its own version tag
 (function() {
   var combo = paramCombos.filter(function(c) { return c.key === defaultComboKey; })[0];
   var opportunitiesPrefix = 'projects/ee-christopher-bradley/assets/Aus2025_ag_gch_' + combo.key + '_' + opportunitiesVersionTag + '_';

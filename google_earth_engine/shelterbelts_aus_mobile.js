@@ -151,9 +151,9 @@ var paramCombos = [
   {key: 'default_percentmethod', label: 'percent'},
 ];
 var defaultComboKey = 'default_windmethod';
-var assetVersionTag = 'v3';
-// Opportunities alone is bumped to v4 — see the matching note in shelterbelts_aus_gch.js.
-var opportunitiesVersionTag = 'v4';
+var assetVersionTag = 'v5';
+// v5 is the first upload after the canal fix
+var opportunitiesVersionTag = 'v5';
 
 var distanceMax = 20;
 var ylGn = ['ffffe5', 'f7fcb9', 'd9f0a3', 'addd8e', '78c679', '41ab5d', '238443', '006837', '004529'];

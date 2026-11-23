@@ -147,7 +147,9 @@ def merge_tifs(base_dir, tmpdir='/tmp', suffix='.tif', subdir='', crs=None, dont
     stub = base_stub + '_' + os.path.basename(outdir)  # Including the base stub so cropped filenames are unique to avoid parallelization errors.
     mosaic, out_meta = merge_tiles_bbox(bbox, tmpdir, stub, outdir, filename_dedup, id_column='filename')  # Deliberately inverting the outdir and tmpdir so the output cropped files go to tmpdir
     ds = merged_ds(mosaic, out_meta, suffix_stub)  # This name shows up in QGIS next to 'Band 1'
-    da = ds[suffix_stub].rio.reproject(final_crs)  # This cleans up the nan values around the edge
+    # reproject() would otherwise replace the nodata value the tiles declared (e.g. 0 for shelter_distances) with 255
+    reproject_kwargs = {} if out_meta.get('nodata') is None else {'nodata': out_meta['nodata']}
+    da = ds[suffix_stub].rio.reproject(final_crs, **reproject_kwargs)  # This cleans up the nan values around the edge
 
     parent_dir = os.path.dirname(base_dir) # Best not to save the merged result in the save folder as the original data, in case you want to run the merge again
     outpath = os.path.join(parent_dir, f'{base_stub}_merged{suffix}')
