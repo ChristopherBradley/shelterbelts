@@ -30,6 +30,10 @@ overpass_timeout = 90
 user_agent = "shelterbelts (https://github.com/ChristopherBradley/shelterbelts)"
 
 
+class OverpassUnavailable(RuntimeError):
+    """Raised when none of the Overpass endpoints answer."""
+
+
 def _overpass_ways(bbox_list):
     """Fetch the highway ways intersecting a bounding box, trying each endpoint in turn."""
     west, south, east, north = bbox_list
@@ -53,7 +57,7 @@ def _overpass_ways(bbox_list):
                 continue
             return response.json()["elements"]
 
-    raise RuntimeError("No Overpass endpoint answered: " + ", ".join(failures))
+    raise OverpassUnavailable("No Overpass endpoint answered: " + ", ".join(failures))
 
 
 def osm_roads(geotif_or_da, outdir=".", stub="TEST", savetif=True, save_gpkg=True):

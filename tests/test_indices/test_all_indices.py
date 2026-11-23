@@ -3,9 +3,11 @@ Test for indices_tif, indices_csv, and indices_tifs functions in all_indices.py
 """
 import os
 import numpy as np
+import pytest
 import rioxarray as rxr
 
 from shelterbelts.indices.all_indices import indices_tif, indices_tifs, indices_latlon
+from shelterbelts.apis.osm import OverpassUnavailable
 
 # Configuration
 stub = 'g2_26729'
@@ -147,10 +149,13 @@ def test_indices_tif_less_shelterbelts():
 
 def test_indices_latlon():
     """Smoke test for indices_latlon using the ACT test area."""
-    ds, df = indices_latlon(
-        -34.389, 148.469, buffer=0.005,
-        outdir='outdir', tmpdir='tmpdir', stub='test_latlon', debug=True
-    )
+    try:
+        ds, df = indices_latlon(
+            -34.389, 148.469, buffer=0.005,
+            outdir='outdir', tmpdir='tmpdir', stub='test_latlon', debug=True
+        )
+    except OverpassUnavailable as e:
+        pytest.skip(str(e))
     assert ds is not None
     assert 'shelter_categories' in ds.data_vars
     assert df is not None
