@@ -1,9 +1,11 @@
 # shelterbelts
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.22246004.svg)](https://doi.org/10.5281/zenodo.22246004)
 [![EcoEvoRxiv preprint](https://img.shields.io/badge/EcoEvoRxiv-10.32942%2FX2WD7G-b31b1b)](https://doi.org/10.32942/X2WD7G)
+[![TERN dataset](https://img.shields.io/badge/TERN-10.25901%2F9rcb--9m87-00838f)](https://portal.tern.org.au/metadata/3ee014de-3a37-4343-b74d-d06d30409b16)
 
 **Software:** [Bradley et al. (2026), Zenodo](https://doi.org/10.5281/zenodo.22246004)  
-**Preprint:** [Bradley et al. (2026), EcoEvoRxiv](https://doi.org/10.32942/X2WD7G)
+**Preprint:** [Bradley et al. (2026), EcoEvoRxiv](https://doi.org/10.32942/X2WD7G)  
+**Dataset:** [Bradley et al. (2026), TERN](https://portal.tern.org.au/metadata/3ee014de-3a37-4343-b74d-d06d30409b16)
 
 This repo is for using satellite imagery to map and categorise shelterbelts across Australia, in preparation for measuring impacts on agricultural productivity at scale.
 
