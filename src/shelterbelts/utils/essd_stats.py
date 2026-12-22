@@ -14,10 +14,11 @@ from pathlib import Path
 
 import pandas as pd
 import matplotlib.pyplot as plt
-from matplotlib.colors import LinearSegmentedColormap, Normalize, to_rgb
+from matplotlib.cm import ScalarMappable
+from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
-from matplotlib.ticker import FuncFormatter
+from matplotlib.ticker import FuncFormatter, MaxNLocator
 
 
 # The colours embedded in the released GeoTIFFs, so a category looks the same here, in the paper and in QGIS
@@ -53,12 +54,24 @@ BOUNDARY_FILES = {
 
 INK, MUTED, GRID = '#1f1f1f', '#6b6b6b', '#e3e3df'
 DEFAULT_BAR, BLUE = '#b8b8b2', '#2a78d6'
+LAND_COLOURS = {'Tree cover': '#3f7f36', 'Grassland': '#f4f08a', 'Cropland': '#f3c6fa', 'Other': '#e2e2de'}
+SHORT_NAMES = {'Australian Capital Territory': 'ACT'}
+
+# Colour steps (% of agricultural land) and colours of the map, the last colour for values above the steps
+MAP_STEPS = [0, 0.1, 0.5, 1, 2, 3, 5]
+MAP_COLOURS = ['#fffbe6', '#fee391', '#fec44f', '#fe9929', '#e0640f', '#a63603', '#4a1c04']
+MAP_LAND, MAP_BORDER, MAP_ZONE = '#ececea', '#8c8c8c', '#555555'
+# East of the mainland and west of Lord Howe Island, in Australian Albers
+MAINLAND_XMAX = 2.15e6
+# The zones with the least agricultural land, which the paper's map does not outline
+ZONES_LEFT_OUT = ['WA Mallee', 'WA Ord', 'Qld Atherton', 'Qld Burdekin']
 
 PAPER_STYLE = {
+    'font.family': 'sans-serif', 'font.sans-serif': ['Nimbus Sans', 'Helvetica', 'Arial', 'DejaVu Sans'],
     'font.size': 9, 'axes.titlesize': 10, 'axes.labelsize': 9, 'legend.fontsize': 8,
     'xtick.labelsize': 8, 'ytick.labelsize': 8,
     'text.color': INK, 'axes.labelcolor': INK, 'axes.edgecolor': MUTED,
-    'xtick.color': MUTED, 'ytick.color': MUTED,
+    'xtick.color': MUTED, 'ytick.color': MUTED, 'xtick.labelcolor': INK, 'ytick.labelcolor': INK,
     'axes.spines.top': False, 'axes.spines.right': False, 'axes.linewidth': 0.8,
     'grid.color': GRID, 'grid.linewidth': 0.7, 'legend.frameon': False, 'figure.dpi': 110,
 }
@@ -185,7 +198,6 @@ def summarise(a):
         'Tree cover (% of land)': _share(tree, land),
         'Grassland sheltered (%)': _share(grass_sh, grass),
         'Cropland sheltered (%)': _share(crop_sh, crop),
-        'Farmland sheltered (%)': _share(grass_sh + crop_sh, grass + crop),
     })
 
 
@@ -253,22 +265,25 @@ def _region_totals(region, year=None, config=DEFAULT_CONFIG):
     return compare_set, out.drop(index='outside', errors='ignore')
 
 
-def _comparison(region, compare_set, totals, n=15, min_land_ha=1e5):
+def _comparison(region, compare_set, totals, n=None, min_land_ha=1e5):
     """Codes of the regions to compare with the chosen one, largest tree cover first."""
     if compare_set == 'lga':
         regions = region.regions
         same_state = regions.loc[(regions['region_set'] == 'lga') & (regions['state'] == region.state), 'region_code']
-        keep = totals[totals.index.isin(same_state)]['tree_ha'].nlargest(n).index.tolist()
+        lgas = totals[totals.index.isin(same_state) & (totals['land_ha'] > 0)]
+        keep = lgas.sort_values('tree_ha', ascending=False).index[:n].tolist()
+    elif compare_set == 'state':
+        keep = totals[totals['name'] != 'Northern Territory'].index.tolist()
     else:
-        keep = totals[totals['land_ha'] >= (0 if compare_set == 'state' else min_land_ha)].index.tolist()
+        keep = totals[totals['land_ha'] >= min_land_ha].index.tolist()
     if region.code in totals.index and region.code not in keep:
         keep.append(region.code)
     return sorted(keep, key=lambda k: -totals.loc[k, 'tree_ha'])
 
 
-# The rows of group_table. Together the six categories make up all groups.
+# The rows of group_table, the same as the tree groups table in the paper
 GROUP_ROWS = [('18', 'Linear Patches'), ('17', 'Trees next to Roads'), ('15', 'Trees in Gullies'),
-              ('12', 'Patch Core'), ('13', 'Patch Edge'), ('19', 'Non-linear Patches'), ('all', 'All groups')]
+              ('12', 'Patch Core'), ('19', 'Non-linear Patches')]
 
 
 def group_table(region, year=None, config=DEFAULT_CONFIG):
@@ -289,18 +304,20 @@ def group_table(region, year=None, config=DEFAULT_CONFIG):
     else:
         p = p.set_index('category')
     p = p.reindex([c for c, _ in GROUP_ROWS])
+    scale, unit, _ = _area_axis(p['area_ha_sum'].max())
+    total_area = f'Total area ({unit})'
     table = pd.DataFrame({
         'Category': [label for _, label in GROUP_ROWS],
         'Groups': p['n_groups'].fillna(0).astype(int).values,
-        'Total area (ha)': p['area_ha_sum'].values,
+        total_area: p['area_ha_sum'].values / scale,
         'Median area (ha)': p['area_ha_median'].values,
         'Centreline length (km)': p['centreline_length_m_sum'].values / 1000,
-        'Median length (m)': p['centreline_length_m_median'].values,
         'Median width (m)': p['skeleton_width_m_median'].values,
+        'Median length (m)': p['centreline_length_m_median'].values,
     }).set_index('Category')
-    return table.style.format({'Groups': '{:,}', 'Total area (ha)': '{:,.0f}', 'Median area (ha)': '{:.2f}',
-                               'Centreline length (km)': '{:,.0f}', 'Median length (m)': '{:.0f}',
-                               'Median width (m)': '{:.0f}'}, na_rep='')
+    return table.style.format({'Groups': '{:,}', total_area: '{:.2f}' if unit == 'M ha' else '{:,.0f}',
+                               'Median area (ha)': '{:.2f}', 'Centreline length (km)': '{:,.0f}',
+                               'Median width (m)': '{:.0f}', 'Median length (m)': '{:,.0f}'}, na_rep='')
 
 
 # ---------------------------------------------------------------------------
@@ -326,9 +343,11 @@ def _save_or_show(fig, filename):
         plt.show()
 
 
-def fmt_area(ha):
-    """An area as text, in M ha from one million hectares up."""
-    return f'{ha / 1e6:.2f} M ha' if ha >= 1e6 else f'{ha:,.0f} ha'
+def fmt_area(ha, unit='ha'):
+    """An area as text, in M ha from one million hectares up, or from 0.01 M ha up on an axis in M ha."""
+    if ha >= 1e6 or (unit == 'M ha' and ha >= 1e4):
+        return f'{ha / 1e6:.2f} M ha'
+    return f'{round(ha, -2):,.0f} ha' if unit == 'M ha' else f'{ha:,.0f} ha'
 
 
 def _area_axis(max_ha):
@@ -338,13 +357,30 @@ def _area_axis(max_ha):
     return 1, 'ha', FuncFormatter(lambda x, _: f'{x:,.0f}')
 
 
+def _land_name(region):
+    return 'agricultural land' if region.extent == '250m_nlum' else 'land'
+
+
 def _rowwise(handles, ncol):
     """Order legend entries so each row of an ncol legend reads left to right."""
     return [h for j in range(ncol) for h in handles[j::ncol]]
 
 
-def _category_legend_handles():
-    return _rowwise([Patch(facecolor=CAT_COLOURS[c], label=CAT_LABELS[c]) for c in CAT_ORDER], 4)
+def _category_legend(ax, **kwargs):
+    handles = _rowwise([Patch(facecolor=CAT_COLOURS[c], label=CAT_LABELS[c]) for c in CAT_ORDER], 3)
+    ax.legend(handles=handles, ncol=3, handlelength=1.6, columnspacing=1.6, **kwargs)
+
+
+def _category_share_bar(ax, y, shares, height=0.68, text=None):
+    """One bar of the tree categories as shares of tree cover, labelled from 4.5% up."""
+    left = 0
+    for c in CAT_ORDER:
+        v = shares[c]
+        ax.barh(y, v, left=left, color=CAT_COLOURS[c], height=height, edgecolor='white', linewidth=1.2)
+        if v >= 4.5:
+            ax.text(left + v / 2, y, f'{v:.0f}', ha='center', va='center', fontsize=8,
+                    color=text or ('white' if c in WHITE_TEXT else INK))
+        left += v
 
 
 # ---------------------------------------------------------------------------
@@ -352,22 +388,55 @@ def _category_legend_handles():
 # ---------------------------------------------------------------------------
 
 @_paper_style
+def plot_land_cover(region, year=None, config=DEFAULT_CONFIG, filename=None):
+    """The land of the region split into tree cover, grassland, cropland and other land, and its tree cover
+    split into the tree categories, for one year."""
+    year = _year(region, year)
+    a = codes_ha(region.area, config, year, extent=region.extent)
+    s = summarise(a)
+    land, tree = s['Land (ha)'], s['Tree cover (ha)']
+    parts = {'Tree cover': tree, 'Grassland': a[(a.index >= 30) & (a.index <= 39)].sum(),
+             'Cropland': a[(a.index >= 40) & (a.index <= 49)].sum()}
+    parts['Other'] = land - sum(parts.values())
+
+    fig, ax = plt.subplots(figsize=(6.4, 2.3))
+    left = 0
+    for name, ha in parts.items():
+        v = _share(ha, land)
+        ax.barh(1, v, left=left, color=LAND_COLOURS[name], height=0.46, edgecolor='white', linewidth=1.2)
+        if v >= 8:
+            label = name.replace(' ', '\n') if v < 20 else name
+            ax.text(left + v / 2, 1, f'{label}\n{v:.0f}%', ha='center', va='center', fontsize=8,
+                    color='white' if name == 'Tree cover' else INK)
+        left += v
+    _category_share_bar(ax, 0, 100 * a.reindex(CAT_ORDER, fill_value=0) / tree, height=0.46, text='white')
+    # Lines from the tree cover of the upper bar to the ends of the lower bar
+    ax.plot([0, 0], [0.77, 0.23], color=INK, lw=0.8)
+    ax.plot([_share(tree, land), 100], [0.77, 0.23], color=INK, lw=0.8)
+    for y, ha in ((1, land), (0, tree)):
+        ax.text(101.5, y, f'{ha / 1e6:.1f} M ha' if ha >= 1e6 else fmt_area(ha), va='center', fontsize=9)
+    ax.set_yticks([1, 0])
+    ax.set_yticklabels(['Farmland' if region.extent == '250m_nlum' else 'Land', 'Tree cover'], fontsize=9)
+    ax.set_ylim(-0.27, 1.25)
+    ax.set_xlim(0, 100)
+    ax.set_xlabel('Share (%)')
+    ax.tick_params(axis='y', length=0)
+    ax.spines['left'].set_visible(False)
+    ax.set_title(f'{region.name}, {year}', loc='left')
+    _category_legend(ax, loc='upper center', bbox_to_anchor=(0.5, -0.28))
+    _save_or_show(fig, filename)
+
+
+@_paper_style
 def plot_extents(region, year=None, config=DEFAULT_CONFIG, filename=None):
     """The tree categories of one year and configuration at the 4 km and 250 m extents."""
     year = _year(region, year)
-    fig, ax = plt.subplots(figsize=(8.5, 1.9))
+    fig, ax = plt.subplots(figsize=(6.4, 1.6))
     for yi, extent in zip([1, 0], ['4km_tiles', '250m_nlum']):
         a = codes_ha(region.area, config, year, extent=extent)
         s = summarise(a)
         cats = a.reindex(CAT_ORDER, fill_value=0)
-        left = 0
-        for c in CAT_ORDER:
-            v = _share(cats[c], cats.sum())
-            ax.barh(yi, v, left=left, color=CAT_COLOURS[c], height=0.62, edgecolor='white', linewidth=1.2)
-            if v >= 5:
-                ax.text(left + v / 2, yi, f'{v:.0f}', ha='center', va='center', fontsize=7.5,
-                        color='white' if c in WHITE_TEXT else INK)
-            left += v
+        _category_share_bar(ax, yi, 100 * cats / cats.sum())
         ax.text(101.5, yi, f"{fmt_area(s['Tree cover (ha)'])} tree cover / {fmt_area(s['Land (ha)'])}",
                 va='center', fontsize=8)
     ax.set_yticks([1, 0])
@@ -377,10 +446,19 @@ def plot_extents(region, year=None, config=DEFAULT_CONFIG, filename=None):
     ax.set_xlabel('Share of tree cover (%)')
     ax.tick_params(axis='y', length=0)
     ax.spines['left'].set_visible(False)
-    ax.set_title(f'Tree cover at two extents in {region.name}, {year}', loc='left')
-    ax.legend(handles=_category_legend_handles(), loc='upper center', bbox_to_anchor=(0.5, -0.38), ncol=4,
-              handlelength=1.2, columnspacing=1.1)
+    ax.set_title(f'{region.name}, {year}', loc='left')
+    _category_legend(ax, loc='upper center', bbox_to_anchor=(0.5, -0.38))
     _save_or_show(fig, filename)
+
+
+def _axis_break(t):
+    """The left limit and right ticks of an axis broken before the largest row, or None if it is not far enough
+    from the other rows."""
+    largest = t.max(axis=1).idxmax()
+    left_max = t.drop(index=largest).values.max() * 1.12
+    lo, hi = t.loc[largest].min(), t.loc[largest].max()
+    ticks = MaxNLocator(4).tick_values(2 * lo - hi, 2 * hi - lo)
+    return (left_max, ticks) if left_max > 0 and ticks[0] > 1.3 * left_max else None
 
 
 @_paper_style
@@ -391,31 +469,52 @@ def plot_configurations(region, layer='shelter_categories', year=None, filename=
     year = _year(region, year)
     t = _configuration_ha(region, layer, year)
     scale, unit, ticks = _area_axis(t.values.max())
+    t = t / scale
     n = len(t)
+    # A dotted line and a gap below the first three categories
+    gap = 0.38 if layer == 'shelter_categories' else 0
+    y = [n - 1 - i + (gap if i < 3 else 0) for i in range(n)]
+    axis_break = _axis_break(t) if layer == 'shelter_categories' else None
+
     # Axes placed in inches, so the legend sits the same distance below the axis for any number of rows
-    height, bottom, top = 0.39 * (n + 0.2), 0.6, 0.35
-    fig = plt.figure(figsize=(8, height + bottom + top))
-    ax = fig.add_axes([0.2, bottom / fig.get_figheight(), 0.75, height / fig.get_figheight()])
-    for i, k in enumerate(t.index):
-        yi = n - 1 - i
-        v = t.loc[k] / scale
-        ax.barh(yi, v['default'], color=CAT_COLOURS[k], height=0.62)
-        ax.plot(v['less'], yi, marker='o', ms=6, mfc='white', mec=INK, mew=1.2, ls='none', zorder=3)
-        ax.plot(v['more'], yi, marker='D', ms=5.5, mfc=INK, mec=INK, ls='none', zorder=3)
-    ax.set_yticks(range(n))
-    ax.set_yticklabels([labels[k] for k in t.index][::-1])
-    ax.set_ylim(-0.6, n - 0.4)
-    ax.set_xlim(0, t.values.max() / scale * 1.12)
-    ax.xaxis.set_major_formatter(ticks)
-    ax.grid(axis='x')
-    ax.set_axisbelow(True)
-    ax.tick_params(axis='y', length=0)
-    ax.set_xlabel(f'{xlabel} ({unit})')
-    ax.set_title(f'{title} in {region.name}, {year}', loc='left')
+    height, bottom, top = 0.37 * (n + gap + 0.2), 0.75, 0.3
+    fig = plt.figure(figsize=(6.4, height + bottom + top))
+    y0, h = bottom / fig.get_figheight(), height / fig.get_figheight()
+    if axis_break:
+        axes = [fig.add_axes([0.24, y0, 0.43, h]), fig.add_axes([0.70, y0, 0.27, h])]
+        axes[0].set_xlim(0, axis_break[0])
+        axes[1].set_xlim(axis_break[1][0], axis_break[1][-1])
+        axes[1].set_xticks(axis_break[1])
+        axes[0].xaxis.set_major_locator(MaxNLocator(4, steps=[1, 2, 5, 10]))
+        axes[1].spines['left'].set_visible(False)
+        slash = dict(marker=[(-0.6, -1), (0.6, 1)], ms=9, ls='none', color=INK, mew=1, clip_on=False, zorder=5)
+        axes[0].plot([1], [0], transform=axes[0].transAxes, **slash)
+        axes[1].plot([0], [0], transform=axes[1].transAxes, **slash)
+    else:
+        axes = [fig.add_axes([0.24, y0, 0.73, h])]
+        axes[0].set_xlim(0, t.values.max() * 1.12)
+    for ax in axes:
+        for yi, k in zip(y, t.index):
+            v = t.loc[k]
+            ax.barh(yi, v['default'], color=CAT_COLOURS[k], height=0.62)
+            ax.plot(v['less'], yi, marker='o', ms=6, mfc='white', mec=INK, mew=1.2, ls='none', zorder=3)
+            ax.plot(v['more'], yi, marker='D', ms=5.5, mfc=INK, mec=INK, ls='none', zorder=3)
+        if gap:
+            ax.axhline(n - 3 - 0.5 + gap / 2, color=INK, lw=1, ls=(0, (1, 2)))
+        ax.set_ylim(-0.6, n - 0.4 + gap)
+        ax.xaxis.set_major_formatter(ticks)
+        ax.grid(axis='x')
+        ax.set_axisbelow(True)
+        ax.set_yticks([])
+    axes[0].set_yticks(y)
+    axes[0].set_yticklabels([labels[k] for k in t.index], fontsize=9)
+    axes[0].tick_params(axis='y', length=0)
+    axes[0].set_title(f'{title} in {region.name}, {year}', loc='left')
+    fig.text(0.605, 0.36 / fig.get_figheight(), f'{xlabel} ({unit})', ha='center', va='center')
     handles = [Patch(facecolor=DEFAULT_BAR, label='Default'),
                Line2D([], [], marker='o', ms=6, mfc='white', mec=INK, mew=1.2, ls='none', label='Less shelterbelts'),
                Line2D([], [], marker='D', ms=5.5, mfc=INK, mec=INK, ls='none', label='More shelterbelts')]
-    fig.legend(handles=handles, loc='upper center', ncol=3, bbox_to_anchor=(0.575, 0.1 / fig.get_figheight()))
+    fig.legend(handles=handles, loc='upper center', ncol=3, bbox_to_anchor=(0.605, 0.22 / fig.get_figheight()))
     _save_or_show(fig, filename)
 
 
@@ -426,96 +525,125 @@ def plot_years(region, config=DEFAULT_CONFIG, filename=None):
     x, first = list(years.index), years.index[0]
     total = years.sum(axis=1)
     scale, unit, ticks = _area_axis(total.max())
-    fig, (ax, bx) = plt.subplots(1, 2, figsize=(9.6, 3.4), gridspec_kw={'width_ratios': [1, 1.25], 'wspace': 0.45})
-    ax.plot(x, total / scale, color=BLUE, lw=2, marker='o', ms=5, mec='white', mew=1, zorder=3)
-    ax.set_ylim(0, total.max() / scale * 1.3)
+    fig, (ax, bx) = plt.subplots(1, 2, figsize=(6.6, 2.7), gridspec_kw={'wspace': 0.42})
+    ax.plot(x, total / scale, color=BLUE, lw=2, marker='o', ms=6, mec='white', mew=1, zorder=3,
+            label='tree confidence ≥ 50')
+    ax.set_ylim(0, total.max() / scale * 1.2)
+    ax.yaxis.set_major_locator(MaxNLocator(4, steps=[1, 2, 5, 10]))
     ax.yaxis.set_major_formatter(ticks)
     ax.set_ylabel(f'Tree cover ({unit})')
-    ax.set_title(f'(a) Tree cover in {region.name}', loc='left')
+    ax.set_title(f'(a) {region.name}', loc='left')
+    ax.legend(loc='upper left', bbox_to_anchor=(-0.04, -0.14), handlelength=2.2)
 
     bx.axhline(0, color=MUTED, lw=0.8)
     lines = []
     for c in CAT_ORDER:
         if years.loc[first, c] > 0:
             change = (years[c] / years.loc[first, c] - 1) * 100
-            line, = bx.plot(x, change, color=CAT_COLOURS[c], lw=2, marker='o', ms=4, mec='white', mew=0.8,
+            line, = bx.plot(x, change, color=CAT_COLOURS[c], lw=2, marker='o', ms=4.5, mec='white', mew=0.8,
                             label=CAT_LABELS[c])
             lines.append((change.iloc[-1], line))
     # Legend in the order of the lines at the last year, top line first
     handles = [line for _, line in sorted(lines, key=lambda t: -t[0])]
-    bx.legend(handles=handles, loc='center left', bbox_to_anchor=(1.0, 0.5), handlelength=1.8, labelspacing=0.75)
-    bx.set_ylabel(f'Change in area since {first} (%)')
-    bx.set_title(f'(b) Change in each tree category since {first}', loc='left')
+    bx.legend(handles=handles, loc='upper left', bbox_to_anchor=(-0.04, -0.14), handlelength=2.2)
+    bx.set_ylabel(f'Change since {first} (%)')
+    bx.set_title('(b)', loc='left')
     for a in (ax, bx):
-        a.set_xticks(x)
-        a.set_xticklabels([str(y) for y in x], rotation=45)
+        a.set_xticks(x[::2])
+        a.set_xticks(x, minor=True)
         a.grid(axis='y')
         a.set_axisbelow(True)
     _save_or_show(fig, filename)
 
 
 @_paper_style
-def plot_categories_by_region(region, year=None, n=15, min_land_ha=1e5, filename=None):
+def plot_categories_by_region(region, year=None, n=None, min_land_ha=1e5, filename=None):
     """The tree categories of the default configuration in the region and its neighbours, for one year.
 
-    For an LGA the comparison is the n LGAs with the most tree cover in the same state, plus the chosen one.
-    For a state, or for Australia, it is every state and territory. For a bioregion or zone it is every
-    bioregion or zone with at least min_land_ha of agricultural land. The chosen region is in bold.
+    For an LGA the comparison is every LGA in the same state with agricultural land, or only the n with the
+    most tree cover plus the chosen one. For a state, or for Australia, it is every state and the ACT. For a
+    bioregion or zone it is every bioregion or zone with at least min_land_ha of agricultural land. The chosen
+    region is in bold.
     """
     year = _year(region, year)
     compare_set, totals = _region_totals(region, year)
     keep = _comparison(region, compare_set, totals, n, min_land_ha)
     n_rows = len(keep)
     scale, unit, ticks = _area_axis(totals.loc[keep, 'tree_ha'].max())
-    fig, (ax, bx) = plt.subplots(1, 2, figsize=(11.5, 0.42 * n_rows + 0.9), sharey=True,
-                                 gridspec_kw={'wspace': 0.06})
+    # Heights in inches, so the legend sits the same distance above the bars for any number of rows
+    height, bottom, top, between = (0.28 if n_rows <= 50 else 0.24) * (n_rows + 0.2), 0.6, 1.0, 0.95
+    # The states are in two panels one above the other, and longer lists side by side to share their labels
+    if compare_set == 'state':
+        fig_height = 2 * height + between + bottom + top
+        fig, (ax, bx) = plt.subplots(2, 1, figsize=(6.4, fig_height),
+                                     gridspec_kw={'hspace': between / height, 'bottom': bottom / fig_height,
+                                                  'top': 1 - top / fig_height, 'left': 0.2, 'right': 0.97})
+    else:
+        fig_height = height + bottom + top
+        fig, (ax, bx) = plt.subplots(1, 2, figsize=(11.5, fig_height), sharey=True,
+                                     gridspec_kw={'wspace': 0.06, 'bottom': bottom / fig_height,
+                                                  'top': 1 - top / fig_height})
     y = list(range(n_rows))[::-1]
     for yi, k in zip(y, keep):
         r = totals.loc[k]
-        left = left_ha = 0
+        shares = r[CAT_ORDER].astype(float).fillna(0)
+        _category_share_bar(ax, yi, shares)
+        left_ha = 0
         for c in CAT_ORDER:
-            v = r[c] if r['tree_ha'] > 0 else 0
-            ax.barh(yi, v, left=left, color=CAT_COLOURS[c], height=0.62, edgecolor='white', linewidth=1.2)
-            if v >= 5:
-                ax.text(left + v / 2, yi, f'{v:.0f}', ha='center', va='center', fontsize=7.5,
-                        color='white' if c in WHITE_TEXT else INK)
-            left += v
-            ha = r['tree_ha'] * v / 100 / scale
-            bx.barh(yi, ha, left=left_ha, color=CAT_COLOURS[c], height=0.62, edgecolor='white', linewidth=0.25)
+            ha = r['tree_ha'] * shares[c] / 100 / scale
+            bx.barh(yi, ha, left=left_ha, color=CAT_COLOURS[c], height=0.7, edgecolor='white', linewidth=0.25)
             left_ha += ha
-        bx.text(left_ha, yi, f"  {fmt_area(r['tree_ha'])} ({r['tree_pct']:.0f}% of land)", va='center', fontsize=8)
-    ax.set_yticks(y)
-    ax.set_yticklabels(totals.loc[keep, 'name'])
-    for label, k in zip(ax.get_yticklabels(), keep):
-        if k == region.code:
-            label.set_fontweight('bold')
+        bx.text(left_ha, yi, f"  {fmt_area(r['tree_ha'], unit)} ({r['tree_pct']:.0f}% of land)", va='center',
+                fontsize=8)
     ax.set_xlim(0, 100)
     ax.set_xlabel(f"Share of the {REGION_WORDS[compare_set]}'s tree cover (%)")
     bx.set_xlim(0, totals.loc[keep, 'tree_ha'].max() / scale * 1.45)
     bx.xaxis.set_major_formatter(ticks)
-    bx.set_xlabel(f'Tree cover in {year} ({unit})')
+    bx.set_xlabel(f'Tree cover on {_land_name(region)} in {year} ({unit})')
     for a, letter in ((ax, 'a'), (bx, 'b')):
+        a.set_yticks(y)
+        a.set_yticklabels(totals.loc[keep, 'name'].replace(SHORT_NAMES))
+        a.set_ylim(-0.6, n_rows - 0.4)
+        for label, k in zip(a.get_yticklabels(), keep):
+            if k == region.code:
+                label.set_fontweight('bold')
         a.tick_params(axis='y', length=0)
         a.spines['left'].set_visible(False)
-        a.text(0.0, 1.01, f'({letter})', transform=a.transAxes, ha='left', va='bottom', fontsize=9)
-    ax.legend(handles=_category_legend_handles(), loc='lower center', bbox_to_anchor=(1.03, 1.06), ncol=4,
-              handlelength=1.2, columnspacing=1.4)
+        a.text(0.0, 1 + 0.06 / height, f'({letter})', transform=a.transAxes, ha='left', va='bottom', fontsize=9)
+    if compare_set != 'state':
+        bx.tick_params(axis='y', labelleft=False)
+    _category_legend(ax, loc='lower center', bbox_to_anchor=(0.42 if compare_set == 'state' else 1.03,
+                                                             1 + 0.25 / height))
     _save_or_show(fig, filename)
+
+
+def _read_boundaries(region_set, boundary_dir):
+    """The boundaries of a region set in Australian Albers with a region_code column, or None if there is no file."""
+    import geopandas as gpd
+    file, column = BOUNDARY_FILES[region_set]
+    path = Path(boundary_dir) / file
+    if not path.exists():
+        return None
+    g = gpd.read_file(path)
+    g = g[g.geometry.notna()].to_crs('EPSG:3577')
+    g['region_code'] = g[column].astype(str)
+    g['geometry'] = g.geometry.simplify(200 if region_set == 'lga' else 1000)
+    return g
 
 
 @_paper_style
 def plot_map(region, measure=18, boundary_dir='.', year=None, min_land_ha=None, filename=None):
-    """A map of the regions coloured by one tree category's share of their tree cover, in one year.
+    """A map of the regions coloured by the share of their agricultural land covered by one tree category.
 
     Parameters
     ----------
     region : Region
         From load_region. For an LGA the map shows the LGAs of its state, for Australia the states.
     measure : int or str
-        A tree category code (its share of tree cover), or 'tree_pct' for tree cover as a share of agricultural land
+        A tree category code, or 'tree_pct' for all tree cover
     boundary_dir : str or Path
         The folder of the boundary files in BOUNDARY_FILES (the region sets of the README).
-        The map is skipped if geopandas or the file is missing.
+        The map is skipped if geopandas or the file is missing, and the GRDC zones are outlined if theirs is there.
     year : int, optional
         The year of the default configuration to map. Default: the latest year of the record.
     min_land_ha : float, optional
@@ -523,49 +651,61 @@ def plot_map(region, measure=18, boundary_dir='.', year=None, min_land_ha=None, 
     filename : str, optional
         If provided, save the figure to this path
     """
+    year = _year(region, year)
+    compare_set, totals = _region_totals(region, year)
     try:
-        import geopandas as gpd
+        g = _read_boundaries(compare_set, boundary_dir)
     except ImportError as e:
         print(f'Map skipped: {e}')
         return
-    compare_set, totals = _region_totals(region, year)
-    file, column = BOUNDARY_FILES[compare_set]
-    path = Path(boundary_dir) / file
-    if not path.exists():
-        print(f'Map skipped: no {path}')
+    if g is None:
+        print(f'Map skipped: no {Path(boundary_dir) / BOUNDARY_FILES[compare_set][0]}')
         return
     if min_land_ha is None:
         min_land_ha = 1e4 if compare_set == 'lga' else 1e5
-
-    g = gpd.read_file(path)
-    g = g[g.geometry.notna()].to_crs('EPSG:3577')
-    g['region_code'] = g[column].astype(str)
     if compare_set == 'lga':
         g = g[g['STE_NAME21'] == region.state]
-    g['geometry'] = g.geometry.simplify(200 if compare_set == 'lga' else 1000)
     g = g.merge(totals, left_on='region_code', right_index=True, how='left')
     shown = g['land_ha'] >= min_land_ha
-    g['v'] = g[measure].where(shown)
+    g['v'] = g['tree_pct'] if measure == 'tree_pct' else g[measure].fillna(0) * g['tree_pct'] / 100
 
-    colour = CAT_COLOURS[measure] if measure in CAT_COLOURS else '#3f7f36'
-    dark = tuple(0.45 * x for x in to_rgb(colour))
-    cmap = LinearSegmentedColormap.from_list('measure', ['#f7f5ec', colour, dark])
-    norm = Normalize(0, max(1, g['v'].max()))
-    label = f'{CAT_LABELS[measure]} (% of tree cover)' if measure in CAT_LABELS else 'Tree cover (% of land)'
+    # The colour steps of the paper's map of Linear Patches, multiplied to reach the largest value
+    factor = next((f for f in (1, 2, 5, 10) if g.loc[shown, 'v'].max() <= MAP_STEPS[-1] * f), 20)
+    steps = [s * factor for s in MAP_STEPS]
+    cmap = ListedColormap(MAP_COLOURS[:-1]).with_extremes(over=MAP_COLOURS[-1])
+    norm = BoundaryNorm(steps, cmap.N)
 
-    fig, ax = plt.subplots(figsize=(7, 6))
-    g[~shown].plot(ax=ax, color='#c9c9c4', edgecolor='white', linewidth=0.3)
-    g[shown].plot(ax=ax, column='v', cmap=cmap, norm=norm, edgecolor='white', linewidth=0.3)
-    if region.code in set(g['region_code']):
-        g[g['region_code'] == region.code].boundary.plot(ax=ax, color=INK, linewidth=1.0)
-    # Zoom to the regions with agricultural land, which leaves out the offshore territories
-    xmin, ymin, xmax, ymax = g[g['land_ha'] > 0].total_bounds
+    fig, ax = plt.subplots(figsize=(6.4, 5.8))
+    states = _read_boundaries('state', boundary_dir) if compare_set in ('ibra', 'grdc') else None
+    if states is not None:
+        states.plot(ax=ax, color=MAP_LAND, edgecolor=MAP_BORDER, linewidth=0.5)
+    if (~shown).any():
+        g[~shown].plot(ax=ax, color=MAP_LAND, edgecolor=MAP_BORDER, linewidth=0.3)
+    g[shown].plot(ax=ax, column='v', cmap=cmap, norm=norm, edgecolor=MAP_BORDER, linewidth=0.3)
+    zones = _read_boundaries('grdc', boundary_dir)
+    if zones is not None:
+        zones = zones[~zones['region_code'].isin(ZONES_LEFT_OUT)]
+        zones.boundary.clip(g.dissolve().geometry.iloc[0]).plot(ax=ax, color=MAP_ZONE, linewidth=1)
+    chosen = g[g['region_code'] == region.code]
+    if len(chosen):
+        chosen.boundary.plot(ax=ax, color='black', linewidth=1.6)
+    # Zoom to the regions with agricultural land and to the mainland, which leaves out the offshore islands
+    area = g[g['land_ha'] > 0] if states is None else states[states['region_code'].astype(int) <= 8]
+    xmin, ymin, xmax, ymax = area.total_bounds
+    xmax = min(xmax, MAINLAND_XMAX)
     pad = 0.03 * max(xmax - xmin, ymax - ymin)
     ax.set_xlim(xmin - pad, xmax + pad)
     ax.set_ylim(ymin - pad, ymax + pad)
     ax.set_axis_off()
-    cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, orientation='horizontal',
-                      fraction=0.04, pad=0.02, shrink=0.5)
-    cb.set_label(label)
+    ax.set_title(f"{CAT_LABELS.get(measure, 'Tree cover')}, {year}", loc='left')
+    handles = [Line2D([], [], color='black', lw=1.6, label=region.name)] if len(chosen) else []
+    if zones is not None:
+        handles.append(Line2D([], [], color=MAP_ZONE, lw=1, label='GRDC agro-ecological zone'))
+    cb = fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), ax=ax, orientation='horizontal', extend='max',
+                      extendfrac=0.05, fraction=0.04, pad=0.02 + 0.05 * bool(handles), shrink=0.55, ticks=steps,
+                      format=FuncFormatter(lambda x, _: f'{x:g}'))
+    if handles:
+        cb.ax.legend(handles=handles, loc='lower center', bbox_to_anchor=(0.5, 1.1), ncol=2)
+    cb.set_label(f'Share of {_land_name(region)} (%)')
     cb.outline.set_visible(False)
     _save_or_show(fig, filename)
