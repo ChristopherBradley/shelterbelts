@@ -32,7 +32,8 @@
 # %%
 from shelterbelts.utils.essd_stats import (find_regions, load_region, summary_table, plot_land_cover,
                                            plot_extents, plot_configurations, configuration_table, plot_years,
-                                           year_table, plot_categories_by_region, group_table, plot_map)
+                                           year_table, plot_categories_by_region, plot_opportunities,
+                                           opportunity_table, group_table, plot_map)
 
 DATA_DIR = '.'
 
@@ -83,7 +84,7 @@ configuration_table(region)
 
 # %% [markdown]
 # ## Tree cover by year
-# Tree cover from 2017 to 2025 using the Sentinel-2 U-Net default configuration. A pixel is tree cover when
+# Tree cover from 2017 to 2026 using the Sentinel-2 U-Net default configuration. A pixel is tree cover when
 # the U-Net confidence is at least 50. A category with little area in 2017 can swing by a large percentage
 # in panel (b), so read it together with the table below.
 
@@ -101,18 +102,20 @@ plot_categories_by_region(region)
 
 # %% [markdown]
 # ## Planting opportunities
-# Grassland and cropland without trees within the buffer width of a hydroline or a road (codes 15 and 17
-# of the opportunities layer), using the 2025 Sentinel-2 U-Net. The buffer is 30 m in the less, 40 m in the
-# default and 50 m in the more shelterbelts configuration.
+# Panel (a) splits the length of hydroline and road by what is within 10 m of the line: existing tree cover
+# (Trees in Gullies or Trees next to Roads), grassland or cropland without trees, or other land. 
+#
+# Panel (b) is
+# the area of the existing tree cover, followed by the grassland and cropland without trees within 10 - 50 m of
+# the line.
 
 # %%
-plot_configurations(region, layer='opportunities')
-configuration_table(region, layer='opportunities')
+plot_opportunities(region)
+opportunity_table(region)
 
 # %% [markdown]
 # ## Tree groups
-# The 2025 Sentinel-2 U-Net default configuration. A group belongs to the region that contains the midpoint
-# of its centreline. Each Patch Core group includes the Patch Edge pixels around it, and Scattered Trees are
+# A group belongs to the region that contains the midpoint of its centreline. Each Patch Core group includes the Patch Edge pixels around it, and Scattered Trees are
 # not delineated into groups.
 
 # %%
@@ -123,8 +126,11 @@ group_table(region)
 # Each region coloured by the share of its agricultural land covered by one tree category, using the 2025
 # Sentinel-2 U-Net default configuration. `boundary_dir` is the folder of the boundary files listed in the README and below. 
 #
-# You can download the boundaries from these links:
-# [INSERT LINKS OF BOUNDARY FILES HERE]
+# You can download the boundaries from these links. Don't unzip or rename the files:
+# - States and territories: [STE_2021_AUST_SHP_GDA2020.zip](https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/edition-3-july-2021-june-2026/access-and-downloads/digital-boundary-files/STE_2021_AUST_SHP_GDA2020.zip)
+# - IBRA 7 bioregions: [IBRA7_regions.zip](https://www.arcgis.com/sharing/rest/content/items/8f7e2436a6d5436ca001fa7f2aee3fd8/data)
+# - GRDC agro-ecological zones: [aez.gpkg](https://github.com/AAGI-AUS/GRDC_AEZ/raw/main/aez.gpkg)
+# - Local government areas: [LGA_2025_AUST_GDA2020.zip](https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/edition-3-july-2021-june-2026/access-and-downloads/digital-boundary-files/LGA_2025_AUST_GDA2020.zip)
 
 # %%
 plot_map(region, measure=18, boundary_dir='.')

@@ -1,8 +1,9 @@
 """Charts and tables for one region, from the Zenodo area statistics record of the Sentinel-2 U-Net layers.
 
-The record gives the area of each raster code (``area_<set>.csv``) and the tree group statistics
-(``patch_<set>.csv``) of Australia, each state and territory, IBRA 7 bioregion, GRDC agro-ecological zone
-and local government area, for each year and configuration in the record. ``load_region`` reads the rows of
+The record gives the area of each raster code (``area_<set>.csv``), the tree group statistics
+(``patch_<set>.csv``) and the planting opportunities along hydrolines and roads (``line_length_<set>.csv`` and
+``opportunity_area_<set>.csv``) of Australia, each state and territory, IBRA 7 bioregion, GRDC agro-ecological
+zone and local government area, for each year and configuration in the record. ``load_region`` reads the rows of
 one region, and each ``plot_*`` or ``*_table`` function draws one chart or table from them. Functions that
 show a single year use the latest year of the record unless ``year`` is given. Only pandas and matplotlib
 are needed, plus geopandas for ``plot_map``.
@@ -32,8 +33,14 @@ CAT_COLOURS = {k: '#%02x%02x%02x' % v for k, v in CAT_RGB.items()}
 CAT_ORDER = [18, 17, 15, 11, 13, 12, 19]
 WHITE_TEXT = (11, 12, 13, 15)
 
-# Codes 15 and 17 of the opportunities layer
-OPPORTUNITY_LABELS = {15: 'Next to hydrolines', 17: 'Next to roads'}
+# The features of the planting opportunities, and the shelter_categories code of the trees next to them
+FEATURES = {'hydroline': ('Hydrolines', 15), 'road': ('Roads', 17)}
+LINE_CLASSES = ['existing tree cover', 'grassland or cropland', 'other']
+DISTANCES = [10, 20, 30, 40, 50]
+# Existing tree cover, then each distance
+FEATURE_COLOURS = {'hydroline': ['#1d9969', '#61b896', '#83c7ad', '#a5d6c3', '#c0e2d5', '#dbefe7'],
+                   'road': ['#81927c', '#a7b3a3', '#bac3b7', '#cdd3cb', '#dce0da', '#ebeeea']}
+OTHER_COLOUR = '#d9d9d4'
 
 PRODUCT = 'unet'
 DEFAULT_CONFIG = 'default_windmethod'
@@ -44,12 +51,12 @@ CONFIG_LABELS = {'default_windmethod': 'Default', 'less_windmethod': 'Less shelt
                  'more_percentmethod': 'More shelterbelts with the density rule'}
 REGION_WORDS = {'state': 'state', 'ibra': 'bioregion', 'grdc': 'zone', 'lga': 'LGA'}
 
-# Boundary file and the column that matches region_code, for each region set (the region sets of the README)
+# Names of the boundary file, as downloaded first, and the column that matches region_code
 BOUNDARY_FILES = {
-    'state': ('STE_2021_AUST_GDA2020.shp', 'STE_CODE21'),
-    'ibra': ('ibra7_regions.gpkg', 'REG_CODE_7'),
-    'grdc': ('grdc_regions.gpkg', 'AEZ'),
-    'lga': ('LGA_2025_AUST_GDA2020.zip', 'LGA_CODE25'),
+    'state': (['STE_2021_AUST_SHP_GDA2020.zip', 'STE_2021_AUST_GDA2020.shp'], 'STE_CODE21'),
+    'ibra': (['IBRA7_regions.zip', 'ibra7_regions.shp', 'ibra7_regions.gpkg'], 'REG_CODE_7'),
+    'grdc': (['aez.gpkg', 'grdc_regions.gpkg'], 'AEZ'),
+    'lga': (['LGA_2025_AUST_GDA2020.zip'], 'LGA_CODE25'),
 }
 
 INK, MUTED, GRID = '#1f1f1f', '#6b6b6b', '#e3e3df'
@@ -96,7 +103,7 @@ class Region:
 # ---------------------------------------------------------------------------
 
 def read_table(kind, region_set, data_dir='.'):
-    """Read area_<set>.csv or patch_<set>.csv, keeping the region and category codes as text."""
+    """Read <kind>_<set>.csv, e.g. area_lga.csv, keeping the region and category codes as text."""
     return pd.read_csv(Path(data_dir) / f'{kind}_{region_set}.csv', dtype={'region_code': str, 'category': str})
 
 
@@ -167,8 +174,11 @@ def record_years(df, config=DEFAULT_CONFIG, layer='shelter_categories', product=
 
 
 def _year(region, year=None):
-    """The year to show: the given one, or the latest year of the region's rows."""
-    return int(region.area['year'].max()) if year is None else int(year)
+    """The year to show: the given one, or the latest year with every configuration (2025, since 2026 has only the default)."""
+    if year is not None:
+        return int(year)
+    configs = region.area.groupby('year')['config'].nunique()
+    return int(configs[configs == configs.max()].index.max())
 
 
 def codes_ha(df, config=DEFAULT_CONFIG, year=2025, layer='shelter_categories', extent='250m_nlum', product=PRODUCT):
@@ -214,25 +224,16 @@ def summary_table(region):
         '{:.1f}', subset=summary.columns[2:])
 
 
-# The codes, labels and axis text of each layer in plot_configurations
-_CONFIG_LAYERS = {
-    'shelter_categories': (CAT_ORDER, CAT_LABELS, 'Tree cover', 'Tree categories by configuration'),
-    'opportunities': ([15, 17], OPPORTUNITY_LABELS, 'Grassland and cropland without trees', 'Planting opportunities'),
-}
+def _configuration_ha(region, year):
+    """Area (ha) of each tree category in the less, default and more shelterbelts wind configurations."""
+    return pd.DataFrame({lvl: codes_ha(region.area, f'{lvl}_windmethod', year, extent=region.extent)
+                         .reindex(CAT_ORDER, fill_value=0) for lvl in ('less', 'default', 'more')}).rename_axis(None)
 
 
-def _configuration_ha(region, layer, year):
-    """Area (ha) of the codes of a layer in the less, default and more shelterbelts wind configurations."""
-    values = _CONFIG_LAYERS[layer][0]
-    return pd.DataFrame({lvl: codes_ha(region.area, f'{lvl}_windmethod', year, layer, region.extent)
-                         .reindex(values, fill_value=0) for lvl in ('less', 'default', 'more')}).rename_axis(None)
-
-
-def configuration_table(region, layer='shelter_categories', year=None):
+def configuration_table(region, year=None):
     """The areas of plot_configurations, in thousand ha."""
-    labels = _CONFIG_LAYERS[layer][1]
-    t = _configuration_ha(region, layer, _year(region, year))
-    return (t.rename(index=labels) / 1e3).round(2).add_suffix(' (thousand ha)')
+    t = _configuration_ha(region, _year(region, year))
+    return (t.rename(index=CAT_LABELS) / 1e3).round(2).add_suffix(' (thousand ha)')
 
 
 def _year_ha(region, config=DEFAULT_CONFIG):
@@ -281,29 +282,40 @@ def _comparison(region, compare_set, totals, n=None, min_land_ha=1e5):
     return sorted(keep, key=lambda k: -totals.loc[k, 'tree_ha'])
 
 
+def _opportunities(region):
+    """Length (km) of each feature by class, and the area (ha) of existing trees and within each distance of it."""
+    def pivot(kind, columns, values):
+        d = read_table(kind, region.region_set, region.data_dir)
+        d = d[(d['region_code'] == region.code) & (d['extent'] == region.extent)]
+        return d.pivot_table(index='feature', columns=columns, values=values, aggfunc='sum').reindex(list(FEATURES))
+    length = pivot('line_length', 'class', 'length_km').reindex(columns=LINE_CLASSES).fillna(0)
+    area = pivot('opportunity_area', 'distance_m', 'area_ha').reindex(columns=DISTANCES).fillna(0)
+    trees = codes_ha(region.area, year=_year(region), extent=region.extent)
+    area.insert(0, 'existing', [trees.get(code, 0) for _, code in FEATURES.values()])
+    return length, area
+
+
+def opportunity_table(region):
+    """The lengths and areas of plot_opportunities. The area within each distance includes the shorter distances."""
+    length, area = _opportunities(region)
+    area.columns = ['Existing tree cover'] + [f'Within {d} m' for d in DISTANCES]
+    length.columns = [c.capitalize() for c in length]
+    table = pd.concat({'Length (km)': length, 'Area (thousand ha)': area / 1e3}, axis=1)
+    table = table.rename(index={k: label for k, (label, _) in FEATURES.items()}).rename_axis(None)
+    return table.style.format({c: '{:,.0f}' if 'km' in c[0] else '{:,.2f}' for c in table.columns})
+
+
 # The rows of group_table, the same as the tree groups table in the paper
 GROUP_ROWS = [('18', 'Linear Patches'), ('17', 'Trees next to Roads'), ('15', 'Trees in Gullies'),
               ('12', 'Patch Core'), ('19', 'Non-linear Patches')]
 
 
 def group_table(region, year=None, config=DEFAULT_CONFIG):
-    """The tree groups of one region, for one year and wind configuration.
-
-    There is no national group table, so for Australia the counts and totals are the sums of the
-    state rows, and the medians are left empty.
-    """
-    p = read_table('patch', 'state' if region.region_set == 'national' else region.region_set, region.data_dir)
+    """The tree groups of one region, for one year and wind configuration."""
+    p = read_table('patch', region.region_set, region.data_dir)
     p = p[(p['product'] == PRODUCT) & (p['config'] == config) & (p['year'] == _year(region, year))
-          & (p['extent'] == region.extent)]
-    if region.region_set != 'national':
-        p = p[p['region_code'] == region.code]
-    sums = ['n_groups', 'area_ha_sum', 'centreline_length_m_sum']
-    medians = ['area_ha_median', 'centreline_length_m_median', 'skeleton_width_m_median']
-    if p['region_code'].nunique() > 1:
-        p = p.groupby('category')[sums].sum().reindex(columns=sums + medians)
-    else:
-        p = p.set_index('category')
-    p = p.reindex([c for c, _ in GROUP_ROWS])
+          & (p['extent'] == region.extent) & (p['region_code'] == region.code)]
+    p = p.set_index('category').reindex([c for c, _ in GROUP_ROWS])
     scale, unit, _ = _area_axis(p['area_ha_sum'].max())
     total_area = f'Total area ({unit})'
     table = pd.DataFrame({
@@ -314,10 +326,13 @@ def group_table(region, year=None, config=DEFAULT_CONFIG):
         'Centreline length (km)': p['centreline_length_m_sum'].values / 1000,
         'Median width (m)': p['skeleton_width_m_median'].values,
         'Median length (m)': p['centreline_length_m_median'].values,
+        'Median perimeter (m)': p['perimeter_m_median'].values,
+        'Perimeter (km)': p['perimeter_m_sum'].values / 1000,
     }).set_index('Category')
     return table.style.format({'Groups': '{:,}', total_area: '{:.2f}' if unit == 'M ha' else '{:,.0f}',
                                'Median area (ha)': '{:.2f}', 'Centreline length (km)': '{:,.0f}',
-                               'Median width (m)': '{:.0f}', 'Median length (m)': '{:,.0f}'}, na_rep='')
+                               'Median width (m)': '{:.0f}', 'Median length (m)': '{:,.0f}',
+                               'Median perimeter (m)': '{:,.0f}', 'Perimeter (km)': '{:,.0f}'}, na_rep='')
 
 
 # ---------------------------------------------------------------------------
@@ -462,19 +477,17 @@ def _axis_break(t):
 
 
 @_paper_style
-def plot_configurations(region, layer='shelter_categories', year=None, filename=None):
-    """The area of each tree category (layer 'shelter_categories') or planting opportunity (layer
-    'opportunities') in the less, default and more shelterbelts wind configurations of one year."""
-    _, labels, xlabel, title = _CONFIG_LAYERS[layer]
+def plot_configurations(region, year=None, filename=None):
+    """The area of each tree category in the less, default and more shelterbelts wind configurations of one year."""
     year = _year(region, year)
-    t = _configuration_ha(region, layer, year)
+    t = _configuration_ha(region, year)
     scale, unit, ticks = _area_axis(t.values.max())
     t = t / scale
     n = len(t)
     # A dotted line and a gap below the first three categories
-    gap = 0.38 if layer == 'shelter_categories' else 0
+    gap = 0.38
     y = [n - 1 - i + (gap if i < 3 else 0) for i in range(n)]
-    axis_break = _axis_break(t) if layer == 'shelter_categories' else None
+    axis_break = _axis_break(t)
 
     # Axes placed in inches, so the legend sits the same distance below the axis for any number of rows
     height, bottom, top = 0.37 * (n + gap + 0.2), 0.75, 0.3
@@ -499,18 +512,17 @@ def plot_configurations(region, layer='shelter_categories', year=None, filename=
             ax.barh(yi, v['default'], color=CAT_COLOURS[k], height=0.62)
             ax.plot(v['less'], yi, marker='o', ms=6, mfc='white', mec=INK, mew=1.2, ls='none', zorder=3)
             ax.plot(v['more'], yi, marker='D', ms=5.5, mfc=INK, mec=INK, ls='none', zorder=3)
-        if gap:
-            ax.axhline(n - 3 - 0.5 + gap / 2, color=INK, lw=1, ls=(0, (1, 2)))
+        ax.axhline(n - 3 - 0.5 + gap / 2, color=INK, lw=1, ls=(0, (1, 2)))
         ax.set_ylim(-0.6, n - 0.4 + gap)
         ax.xaxis.set_major_formatter(ticks)
         ax.grid(axis='x')
         ax.set_axisbelow(True)
         ax.set_yticks([])
     axes[0].set_yticks(y)
-    axes[0].set_yticklabels([labels[k] for k in t.index], fontsize=9)
+    axes[0].set_yticklabels([CAT_LABELS[k] for k in t.index], fontsize=9)
     axes[0].tick_params(axis='y', length=0)
-    axes[0].set_title(f'{title} in {region.name}, {year}', loc='left')
-    fig.text(0.605, 0.36 / fig.get_figheight(), f'{xlabel} ({unit})', ha='center', va='center')
+    axes[0].set_title(f'Tree categories by configuration in {region.name}, {year}', loc='left')
+    fig.text(0.605, 0.36 / fig.get_figheight(), f'Tree cover ({unit})', ha='center', va='center')
     handles = [Patch(facecolor=DEFAULT_BAR, label='Default'),
                Line2D([], [], marker='o', ms=6, mfc='white', mec=INK, mew=1.2, ls='none', label='Less shelterbelts'),
                Line2D([], [], marker='D', ms=5.5, mfc=INK, mec=INK, ls='none', label='More shelterbelts')]
@@ -533,7 +545,7 @@ def plot_years(region, config=DEFAULT_CONFIG, filename=None):
     ax.yaxis.set_major_formatter(ticks)
     ax.set_ylabel(f'Tree cover ({unit})')
     ax.set_title(f'(a) {region.name}', loc='left')
-    ax.legend(loc='upper left', bbox_to_anchor=(-0.04, -0.14), handlelength=2.2)
+    ax.legend(loc='upper left', bbox_to_anchor=(-0.04, -0.2), handlelength=2.2)
 
     bx.axhline(0, color=MUTED, lw=0.8)
     lines = []
@@ -545,12 +557,11 @@ def plot_years(region, config=DEFAULT_CONFIG, filename=None):
             lines.append((change.iloc[-1], line))
     # Legend in the order of the lines at the last year, top line first
     handles = [line for _, line in sorted(lines, key=lambda t: -t[0])]
-    bx.legend(handles=handles, loc='upper left', bbox_to_anchor=(-0.04, -0.14), handlelength=2.2)
+    bx.legend(handles=handles, loc='upper left', bbox_to_anchor=(-0.04, -0.2), handlelength=2.2)
     bx.set_ylabel(f'Change since {first} (%)')
     bx.set_title('(b)', loc='left')
     for a in (ax, bx):
-        a.set_xticks(x[::2])
-        a.set_xticks(x, minor=True)
+        a.set_xticks(x, [str(y) for y in x], rotation=45, ha='right', rotation_mode='anchor')
         a.grid(axis='y')
         a.set_axisbelow(True)
     _save_or_show(fig, filename)
@@ -617,12 +628,66 @@ def plot_categories_by_region(region, year=None, n=None, min_land_ha=1e5, filena
     _save_or_show(fig, filename)
 
 
+@_paper_style
+def plot_opportunities(region, filename=None):
+    """The length of hydroline and road by what is within 10 m, and the area of existing trees and of grassland
+    or cropland within 10 to 50 m, for the default configuration."""
+    length, area = _opportunities(region)
+    widest, longest = area[['existing', DISTANCES[-1]]].sum(axis=1).max(), length.sum(axis=1).max()
+    if longest == 0:
+        print(f'Planting opportunities skipped: no hydrolines or roads in {region.name}')
+        return
+    scale, unit, ticks = _area_axis(widest)
+    area, widest = area / scale, widest / scale
+    km_scale, km_unit = (1e3, 'thousand km') if longest >= 1e4 else (1, 'km')
+    fig, (ax, bx) = plt.subplots(2, 1, figsize=(6.4, 3.75), gridspec_kw={'hspace': 1.05, 'left': 0.14, 'right': 0.97})
+    for y, k in ((1, 'hydroline'), (0, 'road')):
+        colours = FEATURE_COLOURS[k]
+        left = 0
+        for c, colour in zip(LINE_CLASSES, colours[:2] + [OTHER_COLOUR]):
+            ax.barh(y, length.loc[k, c] / km_scale, left=left, color=colour, height=0.66)
+            left += length.loc[k, c] / km_scale
+        ends = area.loc[k, 'existing'] + area.loc[k, DISTANCES]
+        left = area.loc[k, 'existing']
+        bx.barh(y, left, color=colours[0], height=0.56)
+        for d, colour in zip(DISTANCES, colours[1:]):
+            bx.barh(y, ends[d] - left, left=left, color=colour, height=0.56, edgecolor='white', linewidth=0.6)
+            left = ends[d]
+        # Label the distances from the right, without those that would overlap
+        shown = DISTANCES[-1:]
+        for d in DISTANCES[-2::-1]:
+            if ends[shown[0]] - ends[d] > 0.045 * widest:
+                shown = [d] + shown
+        for d in shown:
+            bx.text(ends[d], y + 0.3, f'{d} m' if d == shown[0] else d, ha='center', va='bottom', fontsize=8)
+    ax.set_xlim(0, longest / km_scale * 1.04)
+    bx.set_xlim(0, widest * 1.05)
+    ax.set_ylim(-0.45, 1.45)
+    bx.set_ylim(-0.4, 1.72)
+    ax.set_title(f'(a) {region.name}, {_year(region)}', loc='left')
+    bx.set_title('(b)', loc='left')
+    ax.set_xlabel(f'Length ({km_unit})')
+    bx.set_xlabel(f'Area ({unit})')
+    for a in (ax, bx):
+        a.set_yticks([1, 0])
+        a.set_yticklabels([label for label, _ in FEATURES.values()], fontsize=9)
+        a.xaxis.set_major_formatter(ticks if a is bx else FuncFormatter(lambda x, _: f'{x:,.0f}'))
+        a.tick_params(axis='y', length=0)
+        a.spines['left'].set_visible(False)
+        a.grid(axis='x')
+        a.set_axisbelow(True)
+    handles = [Patch(facecolor=c, label=name.capitalize()) for name, c in
+               zip(LINE_CLASSES, ['#6f7a6c', '#9aa298', OTHER_COLOUR])]
+    fig.legend(handles=handles, loc='center', ncol=3, bbox_to_anchor=(0.555, 0.48))
+    _save_or_show(fig, filename)
+
+
 def _read_boundaries(region_set, boundary_dir):
     """The boundaries of a region set in Australian Albers with a region_code column, or None if there is no file."""
     import geopandas as gpd
-    file, column = BOUNDARY_FILES[region_set]
-    path = Path(boundary_dir) / file
-    if not path.exists():
+    files, column = BOUNDARY_FILES[region_set]
+    path = next((Path(boundary_dir) / f for f in files if (Path(boundary_dir) / f).exists()), None)
+    if path is None:
         return None
     g = gpd.read_file(path)
     g = g[g.geometry.notna()].to_crs('EPSG:3577')
@@ -659,7 +724,7 @@ def plot_map(region, measure=18, boundary_dir='.', year=None, min_land_ha=None, 
         print(f'Map skipped: {e}')
         return
     if g is None:
-        print(f'Map skipped: no {Path(boundary_dir) / BOUNDARY_FILES[compare_set][0]}')
+        print(f'Map skipped: no {Path(boundary_dir) / BOUNDARY_FILES[compare_set][0][0]}')
         return
     if min_land_ha is None:
         min_land_ha = 1e4 if compare_set == 'lga' else 1e5
