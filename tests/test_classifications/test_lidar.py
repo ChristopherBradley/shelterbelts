@@ -1,5 +1,6 @@
 import os
 
+import numpy as np
 import pytest
 import geopandas as gpd
 
@@ -163,3 +164,21 @@ def test_lidar_resolution():
     assert os.path.exists('outdir/lidar_res5_percentcover_res5_height2m.tif')
     assert da_tree_5m.shape[0] < da_tree_1m.shape[0]
     assert da_tree_5m.shape[1] < da_tree_1m.shape[1]
+
+
+@pytest.mark.parametrize('category5', [True, False])
+def test_lidar_one_return_fills_one_cell(category5):
+    """Each canopy return only fills the 1 m cell it falls in, so crowns don't get a rim."""
+    # Flat ground with a return every 0.5 m, and two 10 m high vegetation returns
+    x, y = np.meshgrid(np.arange(0.25, 30, 0.5), np.arange(0.25, 30, 0.5))
+    ground = [(x, y, 0, 2) for x, y in zip(x.ravel(), y.ravel())]
+    vegetation = [(10.5, 10.5, 10, 5), (20.5, 20.5, 10, 5)]
+    points = np.array(ground + vegetation, dtype=[('X', 'f8'), ('Y', 'f8'), ('Z', 'f8'), ('Classification', 'u1')])
+    points['X'] += 600000
+    points['Y'] += 6200000
+    laz = 'outdir/two_returns.laz'
+    pdal.Writer.las(laz, a_srs='EPSG:28355', offset_x='auto', offset_y='auto').pipeline(points).execute()
+
+    _, percent_cover = lidar(laz, outdir='outdir', stub='lidar_two_returns', resolution=1, category5=category5)
+
+    assert int((percent_cover > 0).sum()) == 2

@@ -137,6 +137,7 @@ def use_existing_classifications(infile, outdir, stub, resolution=1, classificat
              "filename": counts_tif,
              "resolution": chm_resolution,
              "output_type": "count",
+             "binmode": True,       # Without this the crowns become slightly wider than actual trees: https://pdal.io/en/stable/stages/writers.gdal.html
              "gdaldriver": "GTiff"},
         ]
     }
@@ -240,6 +241,7 @@ def pdal_chm(infile, outdir, stub, resolution=1, height_threshold=2, epsg=None, 
              "gdaldriver": "GTiff",
              "dimension": "HeightAboveGround",
              "output_type": "max",
+             "binmode": True,
              "bounds": bounds_str,
              "nodata": -9999}
         ]
