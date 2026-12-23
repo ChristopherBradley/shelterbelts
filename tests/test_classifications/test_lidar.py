@@ -131,6 +131,20 @@ def test_lidar_crown_parameters():
     )
 
 
+def test_lidar_crown_window():
+    """A smaller search window finds more tree tops."""
+    for window in (3, 5):
+        lidar(laz_sample, outdir='outdir', stub=f'lidar_window{window}', resolution=1, delineate_crowns=True, crown_window_m=window)
+    assert len(gpd.read_file('outdir/lidar_window3_crowns.gpkg')) > len(gpd.read_file('outdir/lidar_window5_crowns.gpkg'))
+
+
+def test_lidar_no_save_crowns_gpkg():
+    """save_crowns_gpkg=False still delineates the crowns but doesn't save them."""
+    lidar(laz_sample, outdir='outdir', stub='lidar_no_gpkg', resolution=1, delineate_crowns=True, save_crowns_gpkg=False)
+    assert os.path.exists('outdir/lidar_no_gpkg_chm_crowns_res1.tif')
+    assert not os.path.exists('outdir/lidar_no_gpkg_crowns.gpkg')
+
+
 def test_lidar_uint8():
     """uint8=True produces a uint8 CHM clipped to crown polygons."""
     chm, da_tree = lidar(
@@ -168,7 +182,7 @@ def test_lidar_resolution():
 
 @pytest.mark.parametrize('category5', [True, False])
 def test_lidar_one_return_fills_one_cell(category5):
-    """Each canopy return only fills the 1 m cell it falls in, so crowns don't get a rim."""
+    """Each canopy return only fills the 1 m cell it falls in, so crowns don't get an extra rim."""
     # Flat ground with a return every 0.5 m, and two 10 m high vegetation returns
     x, y = np.meshgrid(np.arange(0.25, 30, 0.5), np.arange(0.25, 30, 0.5))
     ground = [(x, y, 0, 2) for x, y in zip(x.ravel(), y.ravel())]
